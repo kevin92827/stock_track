@@ -129,8 +129,18 @@ def load_div():
     d["meet"] = pd.to_datetime(d["meet"], errors="coerce")
     d["board"] = pd.to_datetime(d["board"], errors="coerce")
     d = d[d["type"] != ""].drop_duplicates()
-    # 同一年度同一型態有多筆（董事會、股東會）時，留最後一次會議的
-    return d.sort_values("meet").drop_duplicates(["code", "year", "type"], keep="last")
+    return d.sort_values("meet")
+
+
+def div_asof(div, cut):
+    """截止日已決議的股利。先套截止日再去重：同年度同型態多筆時，留截止日前最後一次會議的；
+    會議都在截止日後（TEJ 只留股東會那筆）時，用最早的一筆。"""
+    key = ["code", "year", "type"]
+    d = div[div["board"] <= cut]
+    late = d["meet"] > cut
+    a = d[~late].sort_values("meet", kind="stable").drop_duplicates(key, keep="last")
+    b = d[late].sort_values("meet", kind="stable").drop_duplicates(key, keep="first")
+    return pd.concat([a, b]).drop_duplicates(key, keep="first")
 
 
 def load_hold(month):
@@ -432,7 +442,7 @@ def run(cutoff="2026-04-30", opt=None):
     U = U.replace([np.inf, -np.inf], np.nan)
 
     # --- 股利 ---
-    known = div[div["board"] <= cut]
+    known = div_asof(div, cut)
     rows = {}
     kg = {c: g.sort_values("board") for c, g in known.groupby("code")}
     for code in U.index:

@@ -79,6 +79,20 @@ def last_holdings_before(date):
     return d
 
 
+def split_events(px, codes, cut):
+    """分割、面額變更、配股、減資的 (日期, 股數倍數)。合併、現增、CB 轉換不算：
+    股數跳動 > 5% 那天，市值沒有跟著股數等比例跳，才是分割類。"""
+    d = px[px["code"].isin(codes) & (px["date"] <= cut) & (px["date"] >= cut - pd.DateOffset(years=3))]
+    d = d[["code", "date", "shares", "mcap"]].dropna().sort_values(["code", "date"])
+    g = d.groupby("code")
+    d["r"], d["mr"] = d["shares"] / g["shares"].shift(), d["mcap"] / g["mcap"].shift()
+    d = d[(d["r"] - 1).abs() > 0.05]
+    small = (d["mr"] - 1).abs() < 0.5 * (d["r"] - 1).abs()
+    large = np.log(d["mr"]).abs() < 0.25 * np.log(d["r"]).abs()
+    d = d[np.where((d["r"] - 1).abs() < 0.6, small, large)]
+    return {c: list(zip(x["date"], x["r"])) for c, x in d.groupby("code")}
+
+
 def cap_weights(raw, cap):
     """權重上限（逐檔不同）＋下限，超出部分依未觸頂股票的權重比例重新分配。"""
     w = raw / raw.sum()
@@ -106,7 +120,16 @@ def cap_weights(raw, cap):
         rest = w.index.difference(t5)
         room = (cap[rest] - w[rest]).clip(lower=0)
         w[rest] += ex * w[rest] / w[rest].sum()
-    return w / w.sum()
+    w = w / w.sum()
+    for _ in range(50):          # 上限合計不足 100% 時歸一會超過單檔 15%，超出部分再分給其他檔
+        over = w > W_MAX + 1e-9
+        if not over.any():
+            break
+        ex = (w[over] - W_MAX).sum()
+        w[over] = W_MAX
+        free = w < W_MAX - 1e-9
+        w[free] += ex * w[free] / w[free].sum()
+    return w
 
 
 def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, verbose=True):
@@ -120,6 +143,8 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
     if fin_extra is not None:
         fin = fin.combine_first(fin_extra)
     if div_extra is not None:
+        have = set(zip(div["code"], div["year"], div["type"]))     # TEJ 已有的同一筆股利不重複加
+        div_extra = div_extra[[k not in have for k in zip(div_extra["code"], div_extra["year"], div_extra["type"])]] if len(div_extra) else div_extra
         div = pd.concat([div, div_extra], ignore_index=True)
     cut, base, eff = schedule(tag, px)
     if o.get("cut"):                       # 試算：截止日還沒到時改用最新資料日
@@ -169,9 +194,10 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
     U["通過ROE"] = U["近四季ROE%"] > 0
 
     # --- 股利 ---
-    known = div[div["board"] <= cut]
+    known = m.div_asof(div, cut)
+    splits = split_events(px, U.index, cut)
     kg = {c: g.sort_values("board") for c, g in known.groupby("code")}
-    dps, typ, latest_year, nmap = {}, {}, {}, {}
+    dps, typ, latest_year, nmap, raw_dps, used = {}, {}, {}, {}, {}, {}
     for c in U.index:
         g = kg.get(c)
         if g is None or g.empty:
@@ -181,24 +207,20 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
         # 配息次數用「最近兩個會計年度每年實際配幾次」判斷，不看 TEJ 標籤（光寶科半年配卻標 Q4、Q2）
         yc = g[g["cash"] > 0].groupby("year").size()
         n = int(min(4, max(1, yc.sort_index().tail(2).max()))) if len(yc) else 1
-        dps[c] = g.tail(n)[o.get("dps_col", "cash")].sum()
+        last = g.tail(n)
+        cash = last[o.get("dps_col", "cash")]
+        # 逐筆換算：該筆董事會日之後的分割都要除掉（合併、現增、CB 轉換不調整）
+        fac = [1 / np.prod([r for d_, r in splits.get(c, []) if d_ > b_]) for b_ in last["board"]]
+        raw_dps[c], dps[c] = cash.sum(), float((cash.values * fac).sum())
+        used[c] = [(b_, x_, f_) for b_, x_, f_ in zip(last["board"], cash, fac)]
         nmap[c] = n
         typ[c] = t
         latest_year[c] = max(int(y) for y in g["year"] if y)
     U["配息型態"] = pd.Series(typ)
     U["採用配息次數"] = pd.Series(nmap)
     U["近四季現金股利"] = pd.Series(dps)
-    last_board = pd.Series({c: kg[c].iloc[-1]["board"] for c in U.index if c in kg and not kg[c].empty})
-    sh = px[px["code"].isin(U.index) & (px["date"] <= cut)][["code", "date", "shares"]].dropna()
-    ratio = {}
-    for c, b in last_board.items():
-        h_ = sh[(sh["code"] == c) & (sh["date"] <= b)]
-        if len(h_):
-            ratio[c] = h_.iloc[-1]["shares"] / U.loc[c, "shares"]
-    ratio = pd.Series(ratio).reindex(U.index).fillna(1.0)
-    ratio = ratio.where((ratio - 1).abs() > 0.05, 1.0)
-    U["股數調整"] = ratio
-    U["近四季現金股利"] = U["近四季現金股利"] * ratio
+    U["股利合計(原始)"] = pd.Series(raw_dps)
+    U["股數調整"] = (U["近四季現金股利"] / U["股利合計(原始)"]).where(U["股利合計(原始)"] > 0, 1.0)
     U["股價"] = U["mcap"] * 1000 / U["shares"]
     U["股利率%"] = U["近四季現金股利"] / U["股價"] * 100
 
@@ -213,6 +235,12 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
     else:
         U["5月排除"] = False
         en = fin["eps"].unstack("q").reindex(U.index)
+        # 分割前的單季 EPS 換算成分割後股數（單次股數變動 > 35%；一般配股不動）
+        for c, ev in splits.items():
+            for d_, r in ev:
+                if abs(np.log(r)) > 0.3:
+                    q_old = [q for q in en.columns if pd.Period(q.replace("/", "-"), "M").end_time.normalize() < d_]
+                    en.loc[c, q_old] = en.loc[c, q_old] / r
         a = en.reindex(columns=P["eps_now"]).sum(axis=1, min_count=3)
         b = en.reindex(columns=P["eps_prev"]).sum(axis=1, min_count=3)
         a2 = en.reindex(columns=P["eps_now"][:2]).sum(axis=1, min_count=2)
@@ -316,7 +344,8 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
     U["預測權重%"] = S["預測權重%"]
 
     res = dict(U=U, C=C, S=S, sel=sel, why=why, P=P, o=o, fin=fin, div=div, existing=existing, cut=cut, base=base, eff=eff, aum=aum, pre=pre,
-               note=note, old_date=old_date)
+               note=note, old_date=old_date,
+               splits=splits, used=used, px=px, old=old, en=None if P["may"] else en)
     if P["new_date"]:
         new = holdings(P["new_date"])
         res["new"] = new

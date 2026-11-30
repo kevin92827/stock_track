@@ -1,5 +1,2 @@
 �����w��s�GC:\Users\kevin\OneDrive\Desktop\�s�W��Ƨ�\etf_tracker\docs\index.html�]140 �ӥ����^
-2026-11-27 13:31:01 臺指期126 39,405（-0.22%）→ 尾盤需調整 -363 口（00631L -352、00632R -11），不含申購贖回
-To https://github.com/kevin92827/stock_track.git
-   e1d0ed3..2673a64  HEAD -> main
-[push] pushed
+2026-11-30 13:28:01 臺指期126 41,066（+4.36%）→ 尾盤需調整 +3,462 口（00631L +3,207、00632R +255），不含申購贖回
