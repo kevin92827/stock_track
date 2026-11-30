@@ -1,4 +1,4 @@
-' Launches run_lev_live.bat without showing a console window (used by the 13:31 scheduled task).
+' Launches run_lev_live.bat without showing a console window (used by the 13:28 / 13:31 scheduled task).
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 dir = fso.GetParentFolderName(WScript.ScriptFullName)

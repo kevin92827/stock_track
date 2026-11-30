@@ -780,7 +780,7 @@ function renderLev() {
   const lock = LV && (LV.last >= LV.ceil ? "漲停" : LV.last <= LV.floor ? "跌停" : "");
   const liveHtml = LV ? `<div class="panel" style="border:2px solid #f59e0b">
     <h2>盤中精確估算 <span class="muted" style="font-weight:400">${LV.date} ${LV.time.slice(0, 5)} 更新（報價時間 ${LV.qtime.slice(0, 2)}:${LV.qtime.slice(2, 4)}:${LV.qtime.slice(4, 6)}）</span></h2>
-    <p class="hint">每個交易日 13:31 用台指期（${esc(LV.name)}）即時成交價自動重算，網頁大約 13:33 更新。漲跌幅相對前一天結算價 ${fmt(LV.ref)}；
+    <p class="hint">每個交易日 13:28 先估一次、13:31 再更新一次，用台指期（${esc(LV.name)}）即時成交價自動重算，網頁大約各晚 1～2 分鐘更新。漲跌幅相對前一天結算價 ${fmt(LV.ref)}；
       用的是 ${V.asof} 收盤的部位和曝險。不含當天申購贖回（收盤後才公布），「含申購贖回」是假設和前一個交易日一樣。
       ${lock ? `<b class="down">台指期目前鎖${lock}，基金可能買不到／賣不到，實際調整會比估計少，差額留到下一個交易日。</b>` : ""}</p>
     <div class="cards">
