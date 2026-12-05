@@ -11,6 +11,11 @@ from compute_cutoff import HOLIDAYS  # 行情還沒有的日子，用休市日�
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(BASE, "data", "holdings.csv")
+# 歷史持股（holdings.csv 開始之前）：主動式由 backfill_active.py、其他由 backfill_history.py 回補
+HIST_PATHS = [os.path.join(BASE, "data", "active_history.csv"), os.path.join(BASE, "data", "holdings_history.csv")]
+PXH_PATH = os.path.join(BASE, "data", "prices_history.csv")  # 歷史成交股數（backfill_history.py --prices）
+HIST_OUT = os.path.join(BASE, "docs", "history.js")  # 網站載入範圍以前的持股，日曆切到舊月份時才載入
+HIST_FLOOR = "2025-01-02"
 RUNS_PATH = os.path.join(BASE, "data", "runs.json")
 REBAL_PATH = os.path.join(BASE, "data", "rebalance.json")
 STOPLOSS_PATH = os.path.join(BASE, "data", "stoploss.json")  # stoploss.py 產生
@@ -39,14 +44,16 @@ def fund_navs(rows):
 
     官網不一定給淨資產，但「部位市值 ÷ 權重」就是淨資產，取各持股算出來的中位數。
     沒給市值的投信，用其他 ETF 同一天同一檔股票的市值 ÷ 股數當股價來換算。
+    rows 可以是 list，或每次呼叫都回傳新迭代器的函式（資料太大不放進記憶體時用）。
     """
+    each = rows if callable(rows) else (lambda: rows)
     price = {}
-    for r in rows:
+    for r in each():
         qty, amount = num(r["qty"]), num(r["amount"])
         if r["type"] == "stock" and qty and amount:
             price[(r["date"], r["code"])] = amount / qty
     samples = {}
-    for r in rows:
+    for r in each():
         qty, weight, amount = num(r["qty"]), num(r["weight"]), num(r["amount"])
         if r["type"] != "stock" or not qty or not weight or weight < 0.1:
             continue
@@ -56,16 +63,11 @@ def fund_navs(rows):
     return {k: statistics.median(v) for k, v in samples.items()}
 
 
-def main():
-    with open(CSV_PATH, encoding="utf-8-sig", newline="") as f:
-        rows = list(csv.DictReader(f))
-    dates = sorted({r["date"] for r in rows})[-MAX_DATES:]
-    keep = set(dates)
-    rows = [r for r in rows if r["date"] in keep]
+def make_snaps(rows, names):
+    """持股列 -> {etf: {date: {"s": 股票, "f": 期貨選擇權, "o": 其他, "n": 淨資產(億)}}}，順便更新 names"""
     navs = fund_navs(rows)
-
-    names, snaps = {}, {}
-    for r in rows:
+    snaps = {}
+    for r in (rows() if callable(rows) else rows):
         snap = snaps.setdefault(r["etf"], {}).setdefault(r["date"], {"s": [], "f": [], "o": []})
         qty, weight, amount = num(r["qty"]), num(r["weight"]), num(r["amount"])
         if r["type"] == "stock":
@@ -79,6 +81,61 @@ def main():
             snap["o"].append([r["name"], amount, weight])
     for (etf, date), nav in navs.items():
         snaps[etf][date]["n"] = round(nav / 1e8, 2)  # 億元
+    return snaps
+
+
+def hist_rows(before):
+    """網站載入範圍（before）以前、HIST_FLOOR 以後的持股列；同一檔 ETF 同一天以先讀到的檔案為準"""
+    owner = {}
+    for path in [CSV_PATH] + HIST_PATHS:
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                if HIST_FLOOR <= r["date"] < before and owner.setdefault((r["etf"], r["date"]), path) == path:
+                    yield r
+
+
+def write_history(before, names, built):
+    """把 before 以前的持股寫成 docs/history.js（呼叫網頁裡的 loadHist）；回傳給網頁的說明，沒有歷史就回 None"""
+    snaps = make_snaps(lambda: hist_rows(before), names)
+    dates = sorted({d for s in snaps.values() for d in s})
+    if not dates:
+        if os.path.exists(HIST_OUT):
+            os.remove(HIST_OUT)
+        return None
+    keep = set(dates)
+    vol_px = {}
+    for path in (PX_PATH, PXH_PATH):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8-sig", newline="") as f:
+                for r in csv.DictReader(f):
+                    if r["date"] in keep and r.get("volume") and r["code"] in names:
+                        vol_px.setdefault((r["code"], r["date"]), int(float(r["volume"])))
+    vol = {}
+    for c in sorted(names):
+        arr = [None if vol_px.get((c, d)) is None else round(vol_px[(c, d)] / 1000) or round(vol_px[(c, d)] / 1000, 3)
+               for d in dates]
+        if any(x is not None for x in arr):
+            vol[c] = arr
+    payload = json.dumps({"dates": dates, "snaps": snaps, "vol": vol}, ensure_ascii=False, separators=(",", ":"))
+    tmp = HIST_OUT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("loadHist(" + payload + ");" + chr(10))
+    os.replace(tmp, HIST_OUT)
+    print(f"歷史持股：{HIST_OUT}（{dates[0]}～{dates[-1]}，{len(dates)} 個交易日，{os.path.getsize(HIST_OUT) / 1e6:.1f} MB）")
+    return {"file": "history.js?v=" + built.replace(" ", "_").replace(":", ""), "first": dates[0], "last": dates[-1],
+            "months": sorted({d[:7] for d in dates})}
+
+
+def main():
+    with open(CSV_PATH, encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f))
+    dates = sorted({r["date"] for r in rows})[-MAX_DATES:]
+    keep = set(dates)
+    rows = [r for r in rows if r["date"] in keep]
+    names = {}
+    snaps = make_snaps(rows, names)
 
     try:
         with open(RUNS_PATH, encoding="utf-8") as f:
@@ -200,8 +257,11 @@ def main():
                            r["stop_date"], r["status"] == "forecast", day_pct,
                            r.get("announce_date") or None, r.get("announce_time") or None])
 
+    built = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    hist = write_history(dates[0], names, built)
     data = {
-        "built": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "built": built,
+        "hist": hist,
         "schedule": SCHEDULE,
         "dates": dates,
         "etfs": [{"code": c, "name": n, "issuer": ISSUER_NAMES[i], "kind": k}

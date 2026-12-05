@@ -499,6 +499,30 @@ function streakTag(v, date, short) {
 }
 // 變動占當天成交量：股數變動 ÷ 該股當天成交股數（D.vol 是張數）
 const dateIdx = new Map(D.dates.map((d, i) => [d, i]));
+
+// 歷史持股（D.hist）：網站載入範圍以前的資料放在另一個檔案，日曆切到舊月份時才載入，避免首頁太大
+function ensureHist() {
+  if (!D.hist || D.histLoaded || D.histLoading || D.histErr) return;
+  D.histLoading = true;
+  const el = document.createElement("script");
+  el.src = D.hist.file;
+  el.onerror = () => { D.histLoading = false; D.histErr = true; render(); };
+  document.head.appendChild(el);
+}
+// history.js 載入後呼叫：把舊的日期、持股、成交量接在現有資料前面，清掉所有快取後重畫
+function loadHist(h) {
+  const nH = h.dates.length, nM = D.dates.length;
+  D.dates = h.dates.filter((d) => d < D.dates[0]).concat(D.dates);
+  if (D.dates.length !== nH + nM) { console.error("歷史資料日期和現有資料重疊"); }
+  for (const [etf, s] of Object.entries(h.snaps)) D.snaps[etf] = Object.assign({}, s, D.snaps[etf] || {});
+  for (const c of new Set([...Object.keys(h.vol), ...Object.keys(D.vol)]))
+    D.vol[c] = (h.vol[c] || Array(nH).fill(null)).concat(D.vol[c] || Array(nM).fill(null));
+  dateIdx.clear();
+  D.dates.forEach((d, i) => dateIdx.set(d, i));
+  for (const c of [diffCache, evCache, evIndex]) for (const k of Object.keys(c)) delete c[k];
+  D.histLoaded = true; D.histLoading = false;
+  render();
+}
 function volShare(v, date) {
   const lots = (D.vol[v.code] || [])[dateIdx.get(date)];
   return lots ? Math.abs(v.dq) / (lots * 1000) * 100 : null;
@@ -532,7 +556,7 @@ function renderCalendar() {
   const marks = rebalMarks();
   const lastData = D.dates[D.dates.length - 1];
   // 月份範圍：有資料的月份，加上未來有審核時程的月份
-  const months = [...new Set(D.dates.map((d) => d.slice(0, 7)))];
+  const months = [...new Set(((D.hist && !D.histLoaded ? D.hist.months : [])).concat(D.dates.map((d) => d.slice(0, 7))))].sort();
   const lastMonth = Object.keys(marks).concat(lastData).sort().pop().slice(0, 7);
   for (let [y, m] = months[months.length - 1].split("-").map(Number); ;) {
     if (++m > 12) { m = 1; y++; }
@@ -541,6 +565,9 @@ function renderCalendar() {
     months.push(mm);
   }
   const month = months.includes(state.month) ? state.month : lastData.slice(0, 7);
+  // 選到歷史月份（含和現有資料交界的那個月）而歷史資料還沒載入：先載入，載完會自動重畫
+  const needHist = D.hist && !D.histLoaded && month <= D.hist.last.slice(0, 7);
+  if (needHist) ensureHist();
   const inMonth = D.dates.filter((d) => d.startsWith(month));
   const sel = inMonth.includes(state.calDay) ? state.calDay : inMonth[inMonth.length - 1] || null;
   const sum = (evs, sign) => evs.reduce((t, v) => t + (Math.sign(v.amt) === sign ? Math.abs(v.amt) : 0), 0);
@@ -602,10 +629,12 @@ function renderCalendar() {
     <p class="hint">每格是當天所有 ETF 的加減碼：橫條長度是買進、賣出的合計金額（同一個月內用同一把尺），下方列出金額最大的三筆。
       只顯示變動占原持股達到門檻的部位（原本 100 張、買 50 張就是 +50%），新增與剔除的成分股一律顯示；金額與比例都已扣除申購買回的影響，是估計值。
       <span class="tag add streak">連3</span> 表示同一檔 ETF 對這檔股票已連續 3 個交易日同方向買進（紅）或賣出（綠）；
-      <span class="tag add streak fromnew">新連3</span> 表示這段連買的第一天是新增成分股。點任一天看明細。${legend}</p>
+      <span class="tag add streak fromnew">新連3</span> 表示這段連買的第一天是新增成分股。點任一天看明細。${legend}
+      ${D.hist ? `月份可以選到 ${D.hist.first.slice(0, 7)}；較早的月份第一次打開時要多載入歷史資料，會等幾秒。上市不久的 ETF 從上市日開始才有資料。` : ""}</p>
+    ${needHist ? `<div class="empty">${D.histErr ? "歷史資料載入失敗，請重新整理頁面再試" : `載入 ${D.hist.first} 起的歷史持股中…`}</div>` : ""}
     <div class="scroll"><div class="cal">${cells}</div></div>
   </div>`;
-  if (!sel) return head + calPanel + upcomingPanel;
+  if (!sel || needHist) return head + calPanel + upcomingPanel;
 
   // 明細可點欄位標題排序：第一下由大到小，再點一下反過來；預設依金額絕對值
   const SORTS = { etf: (v) => v.etf.code, kind: (v) => v.etf.kind, code: (v) => v.code, status: (v) => v.status,
