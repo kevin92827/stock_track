@@ -129,6 +129,12 @@ input[type=number] { font: inherit; color: var(--text); background: var(--panel)
 .tag.streak { font-weight: 600; }
 .tag.streak.fromnew { background: var(--up); color: #fff; }
 .day .top .tag.streak { font-size: 11px; padding: 0 4px; margin-right: 3px; }
+/* 重要事件日曆 */
+.ev-cat { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; margin-right: 3px; color: #fff; }
+.ev-cat.c-us { background: #2563eb; } .ev-cat.c-fed { background: #7c3aed; } .ev-cat.c-tw { background: #dc2626; }
+.ev-cat.c-set { background: #6b7280; } .ev-cat.c-co { background: #0d9488; }
+.ev-star { color: #d97706; letter-spacing: -1px; }
+.ev-night { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -161,6 +167,7 @@ const state = { tab: "calendar", date: D.dates[D.dates.length - 1], kind: "全�
   revMonth: null, revDay: null, revHeld: false, revHigh: false, revSort: "rev", revDir: 1, revQ: "",
   caMonth: null, caDay: null, caKind: "全部", caTarget: "全部", caMin: 0, caHeld: false, caMode: "eff", caSort: "adj", caDir: 1, caQ: "",
   bbMode: "ann", bbMonth: null, bbDay: null, bbMarket: "全部", bbPurpose: "全部", bbQ: "", bbHeld: false, bbSort: "vol", bbDir: 1, bbCode: null,
+  evMonth: null, evDay: null, evCat: "全部", evMin: 1,
   slIssuer: "全部", slRange: "alert", slMin: 0.1, slSort: "dist", slDir: 1,
   levR: D.levLive && D.lev && D.levLive.base === D.lev.asof ? Math.round(D.levLive.r * 10000) / 100 : 0 };
 
@@ -929,6 +936,63 @@ function holdersOf(code) {
 const MARKETS = { sii: "上市", otc: "上櫃", rotc: "興櫃", pub: "公開發行" };
 const holderChips = (code) => holdersOf(code).map((c) => `<span class="tag kind">${etfLink(c)}</span>`).join(" ") || '<span class="muted">–</span>';
 
+// ------------------------------------------------------------ 重要事件日曆
+// D.ev 每筆：{date, time（台灣時間）, title, cat, star 1~3, src, est 推算, note, us 美東原始時間}
+const EV_CATS = ["美國總經", "聯準會", "台灣總經", "結算日", "公司"];
+const EV_CLS = { "美國總經": "c-us", "聯準會": "c-fed", "台灣總經": "c-tw", "結算日": "c-set", "公司": "c-co" };
+const evCat = (c) => `<span class="ev-cat ${EV_CLS[c] || ""}">${esc(c)}</span>`;
+const evStar = (n) => `<span class="ev-star" title="重要程度 ${n}/3">${"★".repeat(n)}${"☆".repeat(3 - n)}</span>`;
+// 台股盤後（13:30 以後到隔天 08:45 以前）公布：影響台指期夜盤或隔天開盤
+const evNight = (t) => !!t && (t > "13:30" || t < "08:45");
+const evTitle = (e) => `${esc(e.title)}${e.est ? '<span class="muted" title="推算日期，尚未經官方公布">?</span>' : ""}`;
+function renderEvents() {
+  if (!D.ev || !D.ev.length) return `<div class="empty">還沒有重要事件資料（執行 python events.py）</div>`;
+  const list = D.ev.filter((e) => e.star >= state.evMin && (state.evCat === "全部" || e.cat === state.evCat));
+  const today = todayStr();
+  const months = monthsBetween(D.ev[0].date.slice(0, 7), D.ev[D.ev.length - 1].date.slice(0, 7));
+  const month = months.includes(state.evMonth) ? state.evMonth : today.slice(0, 7);
+  const inMonth = list.filter((e) => e.date.startsWith(month));
+  const byDay = {};
+  for (const e of inMonth) (byDay[e.date] = byDay[e.date] || []).push(e);
+  const sel = byDay[state.evDay] ? state.evDay : null;
+  const grid = monthGrid(month, (d) => {
+    const es = byDay[d];
+    if (!es) return null;
+    return { cls: "has" + (d === sel ? " sel" : ""), onclick: `pick({evDay:'${d === sel ? "" : d}'})`, badge: d === today ? "今天" : "",
+      html: `<div class="top">${es.slice(0, 6).map((e) => `<div title="${esc(e.title + (e.note ? "：" + e.note : ""))}">${evCat(e.cat)}<span class="${evNight(e.time) ? "ev-night" : ""}">${e.time || "--:--"}</span> ${evTitle(e)}</div>`).join("")}${es.length > 6 ? `<div>…還有 ${es.length - 6} 筆</div>` : ""}</div>` };
+  }, inMonth.some((e) => isWeekend(e.date)));
+  // 今天起 7 天內的事件
+  const end = new Date(Date.parse(today) + 7 * 864e5).toISOString().slice(0, 10);
+  const soon = list.filter((e) => e.date >= today && e.date <= end);
+  const row = (e) => `<tr${e.date === today ? ' class="sel"' : ""}><td class="l">${e.date}（${"日一二三四五六"[new Date(e.date).getDay()]}）</td>
+    <td class="l ${evNight(e.time) ? "ev-night" : ""}">${e.time || '<span class="muted">未定</span>'}</td><td class="l">${evCat(e.cat)}</td><td class="l">${evStar(e.star)}</td>
+    <td class="l">${evTitle(e)}</td><td class="l muted">${esc(e.us)}</td><td class="l wrap muted" style="min-width:260px">${esc(e.note || "")}</td><td class="l muted">${esc(e.src)}</td></tr>`;
+  const head = `<thead><tr><th class="l">日期</th><th class="l">台灣時間</th><th class="l">類別</th><th class="l">重要</th><th class="l">事件</th><th class="l">美東時間</th><th class="l">備註</th><th class="l">來源</th></tr></thead>`;
+  const shown = sel ? byDay[sel] : inMonth;
+  return `
+  <div class="controls">
+    <label>月份 <select onchange="pick({evMonth:this.value,evDay:null})">${options([...months].reverse(), month)}</select></label>
+    <label>類別 <select onchange="pick({evCat:this.value,evDay:null})">${options(["全部", ...EV_CATS], state.evCat)}</select></label>
+    <label>重要程度 <select onchange="pick({evMin:+this.value,evDay:null})">${[[1, "全部"], [2, "★★ 以上"], [3, "只看 ★★★"]].map(([v, t]) => `<option value="${v}"${v === state.evMin ? " selected" : ""}>${t}</option>`).join("")}</select></label>
+  </div>
+  <div class="panel">
+    <h2>接下來 7 天 <span class="muted" style="font-weight:400">${soon.length} 筆</span></h2>
+    ${soon.length ? `<div class="scroll"><table>${head}<tbody>${soon.map(row).join("")}</tbody></table></div>` : `<div class="empty">接下來 7 天沒有符合條件的事件</div>`}
+  </div>
+  <div class="panel">
+    <h2>${month} 重要事件日曆</h2>
+    <p class="hint">時間一律是台灣時間；美國的數據會依美國夏令時間自動換算（夏令 20:30、冬令 21:30 公布的就是美東 08:30）。<b>粗體時間</b>落在台股收盤後，影響台指期夜盤或隔天開盤。
+      標「?」的是依往年慣例或規則推算、還沒經官方公布的日期（央行理監事會、台積電法說會、輝達財報、FOMC 會議紀要等），以官方公告為準。
+      來源：美國 BLS／Census 數據用白宮 OMB 年度發布表，GDP 與 PCE 用 BEA 行事曆，FOMC 用聯準會會議日程，台灣數據用主計總處預告發布時間表，結算日依期交所規則推算。
+      週選擇權結算是 ★，預設也會顯示，可用「重要程度」篩掉。點任一天只看當天。</p>
+    ${grid}
+  </div>
+  <div class="panel">
+    <h2>${sel || month} 明細 <span class="muted" style="font-weight:400">${shown.length} 筆</span></h2>
+    ${shown.length ? `<div class="scroll"><table>${head}<tbody>${shown.map(row).join("")}</tbody></table></div>` : `<div class="empty">這個月沒有符合條件的事件</div>`}
+  </div>`;
+}
+
 // ------------------------------------------------------------ 可轉債日曆
 // D.cb 每列：[日期, 時間, 代號, 名稱, 市場, 主旨, 承銷方式, 承銷方式依據]
 const METHOD_CLS = { "公開競標": "bid", "詢價圈購": "book" };
@@ -1395,8 +1459,8 @@ function renderPatterns() {
 // ------------------------------------------------------------ 監控面板
 const light = (ok, big) => `<span class="light ${ok == null ? "none" : ok ? "ok" : "bad"}${big ? " big" : ""}">${ok == null ? "–" : ok ? "✓" : "✕"}</span>`;
 const fullRuns = () => D.runs.filter((r) => !r.partial);
-const STEP_KEYS = ["fetch", "csv", "cb", "revenue", "corp", "prices", "industry_rev", "buyback", "stoploss", "lev", "site"];
-const STEP_NAMES = { fetch: "資料抓取", csv: "寫入 CSV", cb: "可轉債公告", revenue: "月營收", corp: "除權息減資", prices: "每日行情", industry_rev: "產業地圖營收", buyback: "庫藏股", stoploss: "停損預警", lev: "槓桿再平衡", site: "網站建置" };
+const STEP_KEYS = ["fetch", "csv", "cb", "revenue", "corp", "prices", "industry_rev", "buyback", "stoploss", "lev", "events", "site"];
+const STEP_NAMES = { fetch: "資料抓取", csv: "寫入 CSV", cb: "可轉債公告", revenue: "月營收", corp: "除權息減資", prices: "每日行情", industry_rev: "產業地圖營收", buyback: "庫藏股", stoploss: "停損預警", lev: "槓桿再平衡", events: "重要事件", site: "網站建置" };
 // 最近一個「應該已經跑完」的排程時間：平日的排程時刻，給 45 分鐘執行緩衝
 function expectedRun() {
   const [h, m] = D.schedule.split(":").map(Number), now = new Date();
@@ -1457,7 +1521,7 @@ function renderMonitor() {
 }
 
 // 四個日曆放最前面並加強顯示；第四個欄位 true 代表日曆分頁
-const TABS = [["calendar", "ETF 日曆", renderCalendar, true], ["cb", "可轉債日曆", renderCb, true], ["revenue", "營收日曆", renderRevenue, true],
+const TABS = [["calendar", "ETF 日曆", renderCalendar, true], ["events", "重要事件", renderEvents, true], ["cb", "可轉債日曆", renderCb, true], ["revenue", "營收日曆", renderRevenue, true],
   ["corp", "除權息減資日曆", renderCorp, true], ["buyback", "庫藏股日曆", renderBuyback, true],
   ["overview", "總覽", renderOverview], ["patterns", "換股規律", renderPatterns], ["etf", "ETF 明細", renderEtf], ["stoploss", "停損預警", renderStoploss], ["lev", "槓桿再平衡", renderLev],
   ["stock", "個股查詢", renderStock], ["monitor", "監控面板", renderMonitor]];

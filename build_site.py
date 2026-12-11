@@ -277,7 +277,13 @@ def main():
         "sl": None,
         "bb": [],
         "lev": None,
+        "ev": [],
     }
+    try:  # 重要事件日曆：events.py 產生的 data/events.json
+        import events
+        data["ev"] = events.load()
+    except Exception as e:
+        print(f"重要事件載入失敗：{type(e).__name__}: {e}")
     try:  # 槓桿／反向 ETF 再平衡：lev_pcf.py 抓的每日 PCF
         import lev_pcf
         data["lev"] = lev_pcf.stats()

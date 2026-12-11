@@ -252,6 +252,16 @@ def extra_steps(run):
         run["problems"].append(f"槓桿再平衡: {steps['lev']['msg']}")
     print(f"槓桿再平衡：{steps['lev']['msg']}")
 
+    try:  # 重要事件日曆（美國／台灣總經、聯準會、結算日、輝達與台積電）
+        import events
+        steps["events"] = {"ok": True, "msg": events.update()}
+        if "失敗" in steps["events"]["msg"]:   # 個別來源失敗會沿用舊資料，只記問題不算整步失敗
+            run["problems"].append(f"重要事件: {steps['events']['msg']}")
+    except Exception as e:
+        steps["events"] = {"ok": False, "msg": f"{type(e).__name__}: {e}"[:200]}
+        run["problems"].append(f"重要事件: {steps['events']['msg']}")
+    print(f"重要事件：{steps['events']['msg']}")
+
     steps["site"] = site
 
 
