@@ -126,7 +126,7 @@ def build_px_hist(rows, before):
         b = (dt.date.fromisoformat(r["end"]) + dt.timedelta(days=15)).isoformat()
         win.setdefault(r["code"], []).append((a, b))
     out = []
-    for path in sorted(glob.glob(os.path.join(PREDICT_DIR, "price_o_*.csv"))):
+    for path in sorted(glob.glob(os.path.join(PREDICT_DIR, "price_[0-9][0-9][0-9][0-9].csv"))):
         with open(path, encoding="utf-8-sig", newline="") as f:
             for c in csv.reader(f):
                 if len(c) < 9 or c[0] not in win:

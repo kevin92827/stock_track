@@ -331,7 +331,7 @@ def run(tag="2026-05", opt=None, px_extra=None, div_extra=None, fin_extra=None, 
     stock_amt = (old["qty"] * U["股價"].reindex(old.index)).sum() if old["qty"].notna().any() else 0
     aum = stock_amt / (old["weight"].sum() / 100) if stock_amt > 0 else np.nan
     pre = math.ceil(aum * 1.2 / AUM_STEP) * AUM_STEP if aum == aum else np.nan
-    hold = m.load_hold(P["hold_month"]) if P["hold_month"] in set(m.read_csv("HOLD.csv").iloc[:, 2]) else m.load_hold("2026/09")
+    hold = m.load_hold(P["hold_month"]) if P["hold_month"] in set(m.read_hold().iloc[:, 2]) else m.load_hold("2026/09")
     S["自由流通"] = hold["ff"].reindex(S.index).fillna(1)
     S["發行市值(元)"] = S["mcap"] * 1e6
     cap = pd.concat([pd.Series(W_MAX, index=S.index), 0.06 * S["發行市值(元)"] / pre,

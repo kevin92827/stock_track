@@ -10,6 +10,7 @@
 """
 import math
 import os
+import re
 import sys
 
 import numpy as np
@@ -17,6 +18,7 @@ import pandas as pd
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 PD = os.path.join(BASE, "predict_data")
+OUT = os.path.join(PD, "輸出")          # 預測、檢查 Excel
 
 # ---- 這次審核的參數 ----------------------------------------------------------
 REVIEWS = {
@@ -56,7 +58,7 @@ AUM_STEP = 250e8
 ASSUMPTIONS = [
     ("發行市值", "用 TEJ「市值(百萬元)」；原始股價 = 市值 ÷ 流通在外股數（TEJ 收盤價欄位是還原價）。"),
     ("前 300 大緩衝區", "新進股票要排在前 270 名；上一期母體（前次截止日的前 300 大，不含緩衝）排在 330 名內可保留；不足 300 檔依排名補滿。"),
-    ("母體排除", "排除建材營造、創新板（名稱含「-創」）、存託憑證，以及截止日當天 TEJ 標記為全額交割股或變更交易的股票（MK25、MK26）。處置股票不排除（規則沒列）。"),
+    ("母體排除", "排除建材營造、創新板（名稱含「-創」）、存託憑證，以及截止日當天 TEJ 標記為全額交割股或變更交易的股票（MK_年份.csv）。處置股票不排除（規則沒列）。"),
     ("自由流通量", "1 −（董監 + 經理人 + 大股東 + 董監親屬持股%），用審核前最近一個月（H1 用 2026/03）。臺灣指數公司的係數沒公開，這是近似值；低於 10% 不納入母體。"),
     ("百分位計算", "依序篩選：照說明書 i～ix 的順序，每一項的「前 X%」都在通過前面各項（含流動性、EPS、配息等硬條件）的股票裡重新排名；負債比、ROA、ROE 金融業和非金融業分開排。資料缺漏視為不通過。三期驗證：這樣第一階段自然不到 90 檔、三期都會放寬一次，跟實際結果一致；改成每項都在整個母體排名，2025 兩期不會放寬，統一、文曄、大聯大等實際保留的股票會被負債比刪掉。"),
     ("流動性", "月週轉率 = 當月每日週轉率加總；日均成交金額 = 當月每日成交值平均。最近 1 個月、12 個月的排名都在母體內排。既有成分股免檢驗。"),
@@ -94,7 +96,7 @@ def read_csv(name, enc="utf-8-sig"):
 def load_prices():
     parts = []
     for f in sorted(os.listdir(PD)):
-        if f.startswith("price_o_") and f.endswith(".csv"):
+        if re.fullmatch(r"price_\d{4}\.csv", f):
             d = read_csv(f)
             d.columns = ["code", "name", "date", "adj", "vol", "val", "turn", "shares", "mcap"]
             parts.append(d)
@@ -122,7 +124,7 @@ def load_fin():
 
 
 def load_div():
-    d = pd.concat([read_csv("EA_split_20_22.csv"), read_csv("EA_split_23_26.csv")], ignore_index=True)
+    d = pd.concat([read_csv(f) for f in sorted(os.listdir(PD)) if re.fullmatch(r"EA_split_\d{4}\.csv", f)], ignore_index=True)
     d.columns = ["code", "name", "meet", "kind", "type", "cash", "board", "year", "cash_e", "cash_c"]
     for c in ["cash", "cash_e", "cash_c"]:
         d[c] = num(d[c]).fillna(0)
@@ -143,8 +145,13 @@ def div_asof(div, cut):
     return pd.concat([a, b]).drop_duplicates(key, keep="first")
 
 
+def read_hold():
+    """內部人持股（HOLD_年份.csv，月資料）。"""
+    return pd.concat([read_csv(f) for f in sorted(os.listdir(PD)) if re.fullmatch(r"HOLD_\d{4}\.csv", f)], ignore_index=True)
+
+
 def load_hold(month):
-    h = read_csv("HOLD.csv"); h.columns = ["code", "name", "m", "shares", "dir", "mgr", "big", "rel"]
+    h = read_hold(); h.columns = ["code", "name", "m", "shares", "dir", "mgr", "big", "rel"]
     h = h[h["m"] == month].copy()
     for c in ["dir", "mgr", "big", "rel"]:
         h[c] = num(h[c]).fillna(0)
@@ -802,7 +809,7 @@ if __name__ == "__main__":
                          "第一階段通過": sm["通過第一階段"], "新增命中": sm["　新增命中"], "刪除命中": sm["　刪除命中"],
                          "漏掉": "、".join(f"{c}{R.loc[c, '名稱']}" for c in R.index[R["實際入選"] & ~R["預測入選"]])})
         res["grid"] = pd.DataFrame(rows).sort_values("命中", ascending=False)
-    out = os.path.join(PD, f"00940_預測_{cutoff}.xlsx")
+    out = os.path.join(OUT, f"00940_預測_{cutoff}.xlsx")
     try:
         write_excel(res, out)
     except PermissionError:  # 舊檔正在 Excel 裡開著

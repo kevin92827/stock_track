@@ -62,7 +62,7 @@ def load_holdings():
 def build_px_hist(codes, before):
     """predict_data 的 price_o 是還原股價；市值(百萬) ÷ 流通股數(千股) 才是實際收盤價。"""
     rows = []
-    for path in sorted(glob.glob(os.path.join(PREDICT_DIR, "price_o_*.csv"))):
+    for path in sorted(glob.glob(os.path.join(PREDICT_DIR, "price_[0-9][0-9][0-9][0-9].csv"))):
         with open(path, encoding="utf-8-sig", newline="") as f:
             for r in csv.reader(f):
                 if len(r) < 9 or r[0] not in codes:
