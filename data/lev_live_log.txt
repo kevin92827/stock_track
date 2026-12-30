@@ -1,6 +1,12 @@
-¾ú¥v«ùªÑ¡GC:\Users\kevin\OneDrive\Desktop\·s¼W¸ê®Æ§¨\etf_tracker\docs\history.js¡]2025-01-02¡ã2026-06-03¡A347 ­Ó¥æ©ö¤é¡A15.5 MB¡^
-ºô¯¸¤w§ó·s¡GC:\Users\kevin\OneDrive\Desktop\·s¼W¸ê®Æ§¨\etf_tracker\docs\index.html¡]140 ­Ó¥æ©ö¤é¡^
-2026-12-29 13:31:01 è‡ºæŒ‡æœŸ017 39,096ï¼ˆ+2.93%ï¼‰â†’ å°¾ç›¤éœ€èª¿æ•´ +2,293 å£ï¼ˆ00631L +2,087ã€00632R +207ï¼‰ï¼Œä¸å«ç”³è³¼è´–å›ž
-To https://github.com/kevin92827/stock_track.git
-   7f2480e..8b9eb12  HEAD -> main
-[push] pushed
+Traceback (most recent call last):
+  File "C:\Users\kevin\OneDrive\Desktop\·s¼W¸ê®Æ§¨\etf_tracker\lev_live.py", line 80, in <module>
+    print(main())
+          ~~~~^^
+  File "C:\Users\kevin\OneDrive\Desktop\·s¼W¸ê®Æ§¨\etf_tracker\lev_live.py", line 47, in main
+    q = quotes()
+  File "C:\Users\kevin\OneDrive\Desktop\·s¼W¸ê®Æ§¨\etf_tracker\lev_live.py", line 27, in quotes
+    r.raise_for_status()
+    ~~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\kevin\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\requests\models.py", line 1028, in raise_for_status
+    raise HTTPError(http_error_msg, response=self)
+requests.exceptions.HTTPError: 522 Server Error: <none> for url: https://mis.taifex.com.tw/futures/api/getQuoteList
